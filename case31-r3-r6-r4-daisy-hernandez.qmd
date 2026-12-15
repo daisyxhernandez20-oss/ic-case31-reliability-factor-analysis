@@ -1,0 +1,361 @@
+---
+title: "IC-Case 31: Summary of Data Analysis for R3, R6, R4a, R4b, and R4c"
+subtitle: "Employees Federal Credit Union"
+author: "Daisy Hernandez"
+date: today
+format:
+  html:
+    toc: true
+    toc-depth: 3
+    code-fold: true
+    embed-resources: true
+    output-file: r3-r6-r4.html
+    theme: flatly
+execute:
+  warning: false
+  message: false
+---
+
+# Overview
+
+This report answers three research questions from the Employees Federal Credit Union (EFCU) member survey (n = 128).
+
+| RQ | Question | Items used |
+|---|---|---|
+| R3 | What are members' attitudes about the proficiency of credit union employees? | q3 to q6, averaged into the employee proficiency composite |
+| R6 | What are members' attitudes about how effectively the credit union is operated? | Agreement items q31 to q34 (kept separate); rating items q7, q8, q9, q10, q11, q12, q37 |
+| R4a | Do members near headquarters and members elsewhere differ in their attitude toward employee proficiency? | Employee proficiency composite by q38 |
+| R4b | Do the two groups differ in awareness of services? | q13 to q26 by q38 |
+| R4c | Do the two groups differ in their view of operational effectiveness? | R6 items by q38 |
+
+In the previous in-class activity, factor and reliability analysis showed that q3 to q6 form one reliable scale (alpha = .87), so they are averaged into one composite score. Q31 to q34 did not form a reliable scale (alpha = .47), so each of those items is analyzed on its own.
+
+For each question, I look at frequencies and means first, then use an inferential test to confirm the pattern. Test statistics are shown in parentheses.
+
+```{r}
+#| label: setup
+library(tidyverse)
+library(haven)
+library(knitr)
+
+efcu <- read_sav("Case_31_Data_efcu_1_DH_cleaned.sav") |>
+  zap_labels() |>
+  mutate(hq = factor(q38, levels = 1:2, labels = c("HQ area", "Elsewhere")),
+         emp = employee_proficiency_index)
+
+likert_lv <- c("Strongly Disagree", "Disagree", "Uncertain", "Agree", "Strongly Agree")
+r3_lab  <- c(q3 = "Courteous", q4 = "Helpful", q5 = "Professional", q6 = "Available")
+r6m_lab <- c(q31 = "Keeps member information confidential",
+             q32 = "Processes loans promptly",
+             q33 = "Meets the needs of members",
+             q34 = "Loan applications are simple")
+
+fmt_p <- function(p) if (is.na(p)) "not testable" else if (p < .001) "p < .001" else sub("0\\.", ".", sprintf("p = %.3f", p))
+pct   <- function(x) sprintf("%.1f%%", x)
+p_min <- function(p) sub("^0", "", sprintf("%.2f", floor(min(p, na.rm = TRUE) * 100) / 100))
+
+likert_summary <- function(df, labs) {
+  map_dfr(names(labs), \(v) {
+    x  <- df[[v]]
+    tt <- t.test(x, mu = 3)
+    tibble(Item = labs[[v]],
+           `% Disagree (1 to 2)` = round(mean(x <= 2) * 100, 1),
+           `% Uncertain (3)`     = round(mean(x == 3) * 100, 1),
+           `% Agree (4 to 5)`    = round(mean(x >= 4) * 100, 1),
+           Mean = round(mean(x), 2), SD = round(sd(x), 2),
+           `t (vs. 3)` = round(unname(tt$statistic), 2),
+           df = unname(tt$parameter),
+           p = fmt_p(tt$p.value))
+  })
+}
+
+likert_plot <- function(df, labs) {
+  df |>
+    select(all_of(names(labs))) |>
+    pivot_longer(everything(), names_to = "item", values_to = "resp") |>
+    mutate(item = factor(labs[item], levels = rev(labs)),
+           resp = factor(likert_lv[resp], levels = rev(likert_lv))) |>
+    ggplot(aes(item, fill = resp)) +
+    geom_bar(position = "fill", width = 0.7) +
+    coord_flip() +
+    scale_y_continuous(labels = scales::percent) +
+    scale_fill_manual(values = c("Strongly Agree" = "#1a9641", "Agree" = "#a6d96a",
+                                 "Uncertain" = "#d9d9d9", "Disagree" = "#fdae61",
+                                 "Strongly Disagree" = "#d7191c"),
+                      breaks = likert_lv, drop = FALSE) +
+    labs(x = NULL, y = "Share of members", fill = NULL) +
+    theme_minimal() +
+    theme(legend.position = "bottom")
+}
+
+assoc_test <- function(g, y) {
+  tb <- table(g, y)
+  if (ncol(tb) < 2) return(list(stat = NA, p = NA, test = "All in one category"))
+  ct <- suppressWarnings(chisq.test(tb, correct = FALSE))
+  if (min(ct$expected) < 5) {
+    list(stat = NA, p = fisher.test(tb)$p.value, test = "Fisher's exact")
+  } else {
+    list(stat = unname(ct$statistic), p = ct$p.value,
+         test = sprintf("Chi-square(%d) = %.2f", unname(ct$parameter), ct$statistic))
+  }
+}
+```
+
+```{r}
+#| label: tbl-groups
+#| tbl-cap: "Sample by location (q38)"
+efcu |> count(hq, name = "n") |> mutate(Percent = pct(n / sum(n) * 100)) |>
+  rename(Location = hq) |> kable()
+```
+
+# R3: Attitude Toward Employee Proficiency
+
+## Descriptive Statistics
+
+```{r}
+#| label: tbl-r3-items
+#| tbl-cap: "R3: Responses to the employee proficiency items, with one-sample t-tests against the neutral midpoint (3)"
+r3_tab <- likert_summary(efcu, r3_lab)
+kable(r3_tab)
+```
+
+```{r}
+#| label: fig-r3
+#| fig-cap: "R3: Distribution of responses to the employee proficiency items"
+#| fig-height: 3.5
+likert_plot(efcu, r3_lab)
+```
+
+## One-Sample t-test on the Employee Proficiency Composite
+
+```{r}
+#| label: tbl-r3-comp
+#| tbl-cap: "R3: Employee proficiency composite (mean of q3 to q6) tested against 3 (neutral) and 4 (agree)"
+t3 <- t.test(efcu$emp, mu = 3)
+t4 <- t.test(efcu$emp, mu = 4)
+tibble(`Test value` = c(3, 4),
+       Mean = round(mean(efcu$emp), 2), SD = round(sd(efcu$emp), 2),
+       t = round(c(t3$statistic, t4$statistic), 2), df = t3$parameter,
+       p = c(fmt_p(t3$p.value), fmt_p(t4$p.value)),
+       `95% CI` = sprintf("%.2f to %.2f", t3$conf.int[1], t3$conf.int[2])) |>
+  kable()
+```
+
+## Insight for R3
+
+Members hold **clearly positive views of credit union employees**. Between `r pct(min(r3_tab[["% Agree (4 to 5)"]]))` and `r pct(max(r3_tab[["% Agree (4 to 5)"]]))` of members agree with each statement, and almost no one disagrees (@tbl-r3-items, @fig-r3). Employees are seen as most courteous (mean = `r r3_tab$Mean[1]`) and helpful (mean = `r r3_tab$Mean[2]`). Professionalism and availability score a bit lower (both means = `r r3_tab$Mean[3]`), and they draw the most "uncertain" answers, so those two areas have the most room to improve.
+
+Overall, the average employee proficiency score is `r round(mean(efcu$emp), 2)` on a 5-point scale. That's significantly above neutral (t(`r t3$parameter`) = `r round(t3$statistic, 2)`, `r fmt_p(t3$p.value)`), and even significantly above "agree" (t(`r t4$parameter`) = `r round(t4$statistic, 2)`, `r fmt_p(t4$p.value)`) (@tbl-r3-comp). Employee proficiency is a real strength that the credit union can feature in its communication with members.
+
+# R6: Attitude Toward Operational Effectiveness
+
+## Descriptive Statistics: Agreement Items (q31 to q34)
+
+```{r}
+#| label: tbl-r6-items
+#| tbl-cap: "R6: Agreement with operational statements, with one-sample t-tests against the neutral midpoint (3)"
+r6_tab <- likert_summary(efcu, r6m_lab)
+kable(r6_tab)
+```
+
+```{r}
+#| label: fig-r6
+#| fig-cap: "R6: Distribution of responses to the operational effectiveness statements"
+#| fig-height: 3.5
+likert_plot(efcu, r6m_lab)
+```
+
+## Descriptive Statistics and Chi-Square Goodness-of-Fit: Rating Items
+
+The rating items are nominal or ordinal, so they are summarized as frequencies. Sparse categories are combined before a chi-square goodness-of-fit test checks whether answers are spread evenly across the categories.
+
+```{r}
+#| label: r6-collapse
+r6c <- efcu |>
+  transmute(
+    hq,
+    `Savings rates (q7)` = case_when(q7 <= 2 ~ "High", q7 == 3 ~ "Average", q7 >= 4 ~ "Low"),
+    `Loan rates (q8)`    = case_when(q8 <= 2 ~ "High", q8 == 3 ~ "Average", q8 >= 4 ~ "Low"),
+    `Statement frequency (q9)` = if_else(q9 == 3, "About right", "Not about right"),
+    `Statement accuracy (q10)` = if_else(q10 <= 2, "Excellent or good", "Fair or poor"),
+    `Statement understandable (q11)` = if_else(q11 == 1, "Yes", "No"),
+    `Account kept confidential (q12)` = case_when(q12 == 1 ~ "Yes", q12 == 2 ~ "No", q12 == 3 ~ "No answer"),
+    `Overall rating (q37)` = case_when(q37 <= 2 ~ "Excellent or good", q37 >= 3 ~ "Average or worse")
+  )
+r6c_items <- setdiff(names(r6c), "hq")
+```
+
+```{r}
+#| label: tbl-r6-ratings
+#| tbl-cap: "R6: Frequencies of the rating items and chi-square goodness-of-fit tests (equal proportions)"
+r6_gof <- map_dfr(r6c_items, \(v) {
+  x  <- na.omit(r6c[[v]])
+  tb <- table(x)
+  g  <- chisq.test(tb)
+  tibble(Item = v,
+         Distribution = paste0(names(tb), ": ", tb, " (", pct(as.numeric(prop.table(tb)) * 100), ")", collapse = "; "),
+         n = length(x),
+         `Chi-square` = round(unname(g$statistic), 2), df = unname(g$parameter), p = fmt_p(g$p.value))
+})
+kable(r6_gof)
+
+share <- function(v, lvl) mean(r6c[[v]] == lvl, na.rm = TRUE) * 100
+```
+
+## Insight for R6
+
+Members see the credit union as **well run in its basic, everyday operations, but less impressive on lending**.
+
+The strongest results are for routine account handling. Almost every member finds statements understandable (`r pct(share("Statement understandable (q11)", "Yes"))`) and rates statement accuracy as excellent or good (`r pct(share("Statement accuracy (q10)", "Excellent or good"))`). `r pct(share("Statement frequency (q9)", "About right"))` say statements come about as often as they should, and the rest want them more often (@tbl-r6-ratings). `r pct(r6_tab[["% Agree (4 to 5)"]][1])` agree that member information is kept confidential, the highest of the four statements (mean = `r r6_tab$Mean[1]`) (@tbl-r6-items). However, only `r pct(share("Account kept confidential (q12)", "Yes"))` answered "yes" to q12, which also asks about confidentiality, and `r pct(share("Account kept confidential (q12)", "No answer"))` did not answer it. So some members may simply not know how their information is protected.
+
+Lending is where members are least enthusiastic. Only about 6 in 10 agree that loans are processed promptly (`r pct(r6_tab[["% Agree (4 to 5)"]][2])`) or that the credit union meets members' needs (`r pct(r6_tab[["% Agree (4 to 5)"]][3])`). Loan applications being simple gets the lowest score (mean = `r r6_tab$Mean[4]`), and it has the most disagreement of the four statements (`r pct(r6_tab[["% Disagree (1 to 2)"]][4])`) (@fig-r6). All four statements are still significantly above neutral (`r paste(sprintf("t = %.2f", r6_tab[["t (vs. 3)"]]), collapse = ", ")`; all p < .001), so the views are positive overall, just not strongly so. On rates, most members see savings rates (`r pct(share("Savings rates (q7)", "Average"))`) and loan rates (`r pct(share("Loan rates (q8)", "Average"))`) as average. More members call loan rates high (`r pct(share("Loan rates (q8)", "High"))`) than low (`r pct(share("Loan rates (q8)", "Low"))`), so rates are not a selling point.
+
+Despite this, the overall rating is strong: `r pct(share("Overall rating (q37)", "Excellent or good"))` rate the credit union excellent or good (χ²(`r r6_gof$df[7]`) = `r r6_gof[["Chi-square"]][7]`, `r r6_gof$p[7]`). The biggest opportunity is to make borrowing simpler and faster.
+
+# R4: Headquarters Area vs. Elsewhere
+
+`r sum(efcu$hq == "HQ area")` members live in the headquarters area and `r sum(efcu$hq == "Elsewhere")` live elsewhere (@tbl-groups).
+
+## R4a: Independent Samples t-test on Employee Proficiency
+
+```{r}
+#| label: tbl-r4a
+#| tbl-cap: "R4a: Employee proficiency by location (Welch independent samples t-test)"
+t4a <- t.test(emp ~ hq, data = efcu)
+efcu |>
+  group_by(Location = hq) |>
+  summarise(n = n(), Mean = round(mean(emp), 2), SD = round(sd(emp), 2)) |>
+  mutate(t = c(round(t4a$statistic, 2), NA), df = c(round(t4a$parameter, 1), NA),
+         p = c(fmt_p(t4a$p.value), NA)) |>
+  kable()
+```
+
+```{r}
+#| label: fig-r4a
+#| fig-cap: "R4a: Employee proficiency composite by location"
+#| fig-height: 3.5
+ggplot(efcu, aes(hq, emp, fill = hq)) +
+  geom_boxplot(width = 0.5, alpha = 0.7, show.legend = FALSE) +
+  stat_summary(fun = mean, geom = "point", shape = 18, size = 4) +
+  scale_fill_manual(values = c("#2c7fb8", "#7fcdbb")) +
+  labs(x = NULL, y = "Employee proficiency (1 to 5)") +
+  theme_minimal()
+```
+
+**Insight for R4a.** Members **feel the same way about employees no matter where they live**. The headquarters group scores a little higher (mean = `r round(t4a$estimate[1], 2)`) than the elsewhere group (mean = `r round(t4a$estimate[2], 2)`), but the difference is small and not significant (t(`r round(t4a$parameter, 1)`) = `r round(t4a$statistic, 2)`, `r fmt_p(t4a$p.value)`) (@tbl-r4a, @fig-r4a). Members who live away from headquarters get the same level of service.
+
+## R4b: Chi-Square Test of Independence on Awareness of Services
+
+Each service is coded as aware (aware and have used, or aware but have not used) versus unaware.
+
+```{r}
+#| label: tbl-r4b
+#| tbl-cap: "R4b: Percent of members aware of each service, by location, with chi-square tests of independence (Fisher's exact test when an expected count is below 5)"
+serv_lab <- c(q13 = "Regular share account", q14 = "Special subaccounts", q15 = "Christmas club account",
+              q16 = "IRA", q17 = "MasterCard", q18 = "Signature loans", q19 = "New car loans",
+              q20 = "Late model car loans", q21 = "Older model car loans", q22 = "Household goods loans",
+              q23 = "Recreational loans", q24 = "Share collateralized loans", q25 = "IRA loans",
+              q26 = "Line of credit loans")
+
+r4b <- map_dfr(names(serv_lab), \(v) {
+  aware <- efcu[[v]] <= 2
+  a <- assoc_test(efcu$hq, aware)
+  tibble(Service = serv_lab[[v]],
+         `All members` = round(mean(aware) * 100, 1),
+         `HQ area` = round(mean(aware[efcu$hq == "HQ area"]) * 100, 1),
+         Elsewhere = round(mean(aware[efcu$hq == "Elsewhere"]) * 100, 1),
+         Test = a$test, p = fmt_p(a$p), p_num = a$p)
+}) |> arrange(desc(`All members`))
+
+kable(select(r4b, -p_num))
+```
+
+```{r}
+#| label: fig-r4b
+#| fig-cap: "R4b: Awareness of each service by location"
+#| fig-height: 5
+r4b |>
+  select(Service, `HQ area`, Elsewhere) |>
+  pivot_longer(-Service, names_to = "Location", values_to = "Aware") |>
+  mutate(Service = factor(Service, levels = rev(r4b$Service))) |>
+  ggplot(aes(Aware, Service, color = Location)) +
+  geom_line(aes(group = Service), color = "grey75") +
+  geom_point(size = 3) +
+  scale_color_manual(values = c("HQ area" = "#2c7fb8", "Elsewhere" = "#f03b20")) +
+  labs(x = "% aware", y = NULL, color = NULL) +
+  theme_minimal() +
+  theme(legend.position = "bottom")
+```
+
+```{r}
+#| label: tbl-r4b-count
+#| tbl-cap: "R4b: Number of services members are aware of (out of 14), by location"
+efcu <- efcu |> mutate(aware_n = rowSums(across(q13:q26, \(x) x <= 2)))
+t4b <- t.test(aware_n ~ hq, data = efcu)
+efcu |>
+  group_by(Location = hq) |>
+  summarise(n = n(), `Mean services known` = round(mean(aware_n), 2), SD = round(sd(aware_n), 2)) |>
+  mutate(t = c(round(t4b$statistic, 2), NA), p = c(fmt_p(t4b$p.value), NA)) |>
+  kable()
+```
+
+**Insight for R4b.** Awareness of services **does not depend on where members live**. Both groups know about roughly 10 of the 14 services (HQ area: `r round(t4b$estimate[1], 1)`, elsewhere: `r round(t4b$estimate[2], 1)`; t(`r round(t4b$parameter, 1)`) = `r round(t4b$statistic, 2)`, `r fmt_p(t4b$p.value)`) (@tbl-r4b-count). None of the 14 services shows a significant difference between the groups (all p > `r p_min(r4b$p_num)`) (@tbl-r4b, @fig-r4b). The two dots for each service sit close together.
+
+The bigger story is which services members don't know about, regardless of location. Every member knows about line of credit loans, and most know the car loan and MasterCard options. But only `r pct(r4b[["All members"]][r4b$Service == "Regular share account"])` are aware of the regular share account, the credit union's basic savings product. Fewer than half know about IRA loans (`r pct(r4b[["All members"]][r4b$Service == "IRA loans"])`) or share collateralized loans (`r pct(r4b[["All members"]][r4b$Service == "Share collateralized loans"])`). These gaps are the same for both groups, so promoting these services should target all members, not one location.
+
+## R4c: Independent Samples t-tests and Chi-Square Tests on Operational Effectiveness
+
+Because q31 to q34 did not form a reliable composite, each item is compared separately.
+
+```{r}
+#| label: tbl-r4c-metric
+#| tbl-cap: "R4c: Agreement with operational statements by location (Welch independent samples t-tests)"
+r4c_m <- map_dfr(names(r6m_lab), \(v) {
+  tt <- t.test(efcu[[v]] ~ efcu$hq)
+  tibble(Item = r6m_lab[[v]],
+         `HQ area mean` = round(tt$estimate[1], 2),
+         `Elsewhere mean` = round(tt$estimate[2], 2),
+         t = round(unname(tt$statistic), 2), df = round(unname(tt$parameter), 1),
+         p = fmt_p(tt$p.value), p_num = tt$p.value)
+})
+kable(select(r4c_m, -p_num))
+```
+
+```{r}
+#| label: tbl-r4c-34
+#| tbl-cap: "R4c: Responses to 'Loan applications are simple' (q34) by location (row percentages)"
+efcu |>
+  mutate(resp = factor(likert_lv[q34], levels = likert_lv)) |>
+  count(Location = hq, resp) |>
+  group_by(Location) |>
+  mutate(pct = pct(n / sum(n) * 100)) |>
+  select(-n) |>
+  pivot_wider(names_from = resp, values_from = pct, values_fill = "0.0%") |>
+  kable()
+```
+
+```{r}
+#| label: tbl-r4c-ratings
+#| tbl-cap: "R4c: Rating items by location (chi-square tests of independence, or Fisher's exact test when an expected count is below 5)"
+r4c_c <- map_dfr(r6c_items, \(v) {
+  dd <- r6c |> filter(!is.na(.data[[v]]))
+  a  <- assoc_test(dd$hq, dd[[v]])
+  top <- names(sort(table(dd[[v]]), decreasing = TRUE))[1]
+  tibble(Item = v, Category = top,
+         `HQ area %` = round(mean(dd[[v]][dd$hq == "HQ area"] == top) * 100, 1),
+         `Elsewhere %` = round(mean(dd[[v]][dd$hq == "Elsewhere"] == top) * 100, 1),
+         Test = a$test, p = fmt_p(a$p), p_num = a$p)
+})
+kable(select(r4c_c, -p_num))
+```
+
+**Insight for R4c.** Views of how the credit union is run are **mostly the same for both groups, with one exception: loan applications**. Members who live outside the headquarters area agree more that loan applications are simple (mean = `r r4c_m[["Elsewhere mean"]][4]`) than members near headquarters (mean = `r r4c_m[["HQ area mean"]][4]`) (t(`r r4c_m$df[4]`) = `r r4c_m$t[4]`, `r r4c_m$p[4]`) (@tbl-r4c-metric, @tbl-r4c-34). One possible reason is that members near headquarters apply in person and see more of the paperwork, while members elsewhere deal with a simpler process. This would be worth checking with the client. Confidentiality, prompt loan processing, and meeting members' needs show no significant difference (all p > `r p_min(r4c_m$p_num[1:3])`). None of the rating items differ by location either (all p > `r p_min(r4c_c$p_num)`) (@tbl-r4c-ratings).
+
+## Overall Insight for R4
+
+Where members live makes almost no difference. Members near headquarters and members elsewhere rate employees the same, know about the same services, and see operations the same way. The one exception is that members near headquarters find loan applications less simple. The credit union delivers a consistent experience across locations, so it doesn't need separate strategies by area. It should focus on the gaps all members share: weak awareness of savings and specialty loan products, and lending that feels slow and complicated.
+
+# Appendix
+
+* GitHub Repo: <https://github.com/daisyxhernandez20-oss/ic-case31-reliability-factor-analysis>
+* GitHub Pages: <https://daisyxhernandez20-oss.github.io/ic-case31-reliability-factor-analysis/r3-r6-r4.html>
