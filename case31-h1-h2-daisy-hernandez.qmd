@@ -1,0 +1,234 @@
+---
+title: "IC-Case 31: Summary of Data Analysis for H1 and H2"
+subtitle: "Employees Federal Credit Union"
+author: "Daisy Hernandez"
+date: today
+format:
+  html:
+    toc: true
+    toc-depth: 3
+    code-fold: true
+    embed-resources: true
+    output-file: h1-h2.html
+    theme: flatly
+execute:
+  warning: false
+  message: false
+---
+
+# Overview
+
+This report tests two hypotheses from the Employees Federal Credit Union (EFCU) member survey (n = 128).
+
+| Hypothesis | Variables | Test | Why this test |
+|---|---|---|---|
+| H1: Members' awareness of the regular share account will influence their opinion of how well the credit union's services meet their needs. | IV: awareness of the regular share account (q13, 3 groups). DV: "The credit union meets the needs of members" (q33, 5-point agreement) | One-way ANOVA | One nominal independent variable with three groups, and one interval dependent variable. ANOVA compares the three group means at once. |
+| H2: Members will not differ in their perceptions of savings rates and loan rates. | Perceived savings rates (q7) and perceived loan rates (q8), both rated on the same 5-point scale by the same members | Paired samples t-test | The same members rate both items, so the two scores are related, not independent. A paired test compares each member's two ratings. |
+
+Q7 and q8 are reverse coded (q7r, q8r) so that a higher score means rates are seen as higher: 1 = very low, 3 = average, 5 = very high.
+
+As in the R3, R6, and R4 report, I look at descriptive statistics first and then confirm the pattern with an inferential test. Test statistics are shown in parentheses.
+
+```{r}
+#| label: setup
+library(tidyverse)
+library(haven)
+library(knitr)
+
+efcu <- read_sav("Case_31_Data_efcu_1_DH_cleaned.sav") |>
+  zap_labels() |>
+  mutate(awareness = factor(q13, levels = 1:3,
+                            labels = c("Aware and have used", "Aware but have not used", "Unaware")))
+
+likert_lv <- c("Strongly Disagree", "Disagree", "Uncertain", "Agree", "Strongly Agree")
+rate_lv   <- c("Very Low", "Low", "Average", "High", "Very High")
+
+fmt_p <- function(p) if (p < .001) "p < .001" else sub("0\\.", ".", sprintf("p = %.3f", p))
+pct   <- function(x) sprintf("%.1f%%", x)
+```
+
+# H1: Awareness of the Regular Share Account and Meeting Members' Needs
+
+## Descriptive Statistics
+
+```{r}
+#| label: tbl-h1-desc
+#| tbl-cap: "H1: Agreement that the credit union meets members' needs (q33), by awareness of the regular share account (q13)"
+h1_desc <- efcu |>
+  group_by(Awareness = awareness) |>
+  summarise(n = n(),
+            Mean = round(mean(q33), 2),
+            SD = round(sd(q33), 2),
+            `% Agree (4 to 5)` = round(mean(q33 >= 4) * 100, 1),
+            `% Disagree (1 to 2)` = round(mean(q33 <= 2) * 100, 1))
+kable(h1_desc)
+```
+
+```{r}
+#| label: fig-h1
+#| fig-cap: "H1: Mean agreement that the credit union meets members' needs, by awareness of the regular share account (error bars show 95% confidence intervals)"
+#| fig-height: 3.5
+efcu |>
+  group_by(awareness) |>
+  summarise(m = mean(q33), se = sd(q33) / sqrt(n()), n = n()) |>
+  ggplot(aes(awareness, m)) +
+  geom_col(fill = "#2c7fb8", width = 0.6) +
+  geom_errorbar(aes(ymin = m - qt(.975, n - 1) * se, ymax = m + qt(.975, n - 1) * se), width = 0.15) +
+  geom_text(aes(label = sprintf("%.2f", m)), vjust = -2.2) +
+  coord_cartesian(ylim = c(1, 5)) +
+  labs(x = "Awareness of the regular share account", y = "Meets members' needs (1 to 5)") +
+  theme_minimal()
+```
+
+## One-Way ANOVA
+
+```{r}
+#| label: tbl-h1-anova
+#| tbl-cap: "H1: One-way ANOVA of 'meets members' needs' (q33) by awareness group"
+h1_aov <- aov(q33 ~ awareness, data = efcu)
+h1_sum <- summary(h1_aov)[[1]]
+h1_F   <- h1_sum$`F value`[1]
+h1_p   <- h1_sum$`Pr(>F)`[1]
+h1_df  <- h1_sum$Df
+h1_eta <- h1_sum$`Sum Sq`[1] / sum(h1_sum$`Sum Sq`)
+
+tibble(Source = c("Between groups", "Within groups"),
+       `Sum of Squares` = round(h1_sum$`Sum Sq`, 2),
+       df = h1_df,
+       `Mean Square` = round(h1_sum$`Mean Sq`, 3),
+       F = c(round(h1_F, 2), NA),
+       p = c(fmt_p(h1_p), NA)) |>
+  kable()
+```
+
+```{r}
+#| label: tbl-h1-assump
+#| tbl-cap: "H1: Equal variance check and robustness tests"
+bt <- bartlett.test(q33 ~ awareness, data = efcu)
+wt <- oneway.test(q33 ~ awareness, data = efcu)
+kw <- kruskal.test(q33 ~ awareness, data = efcu)
+tibble(Test = c("Bartlett's test of equal variances",
+                "Welch's ANOVA (does not assume equal variances)",
+                "Kruskal-Wallis test (nonparametric)"),
+       Statistic = c(sprintf("K-squared = %.2f", bt$statistic),
+                     sprintf("F(%d, %.1f) = %.2f", wt$parameter[1], wt$parameter[2], wt$statistic),
+                     sprintf("Chi-square(%d) = %.2f", kw$parameter, kw$statistic)),
+       p = c(fmt_p(bt$p.value), fmt_p(wt$p.value), fmt_p(kw$p.value))) |>
+  kable()
+```
+
+## Post Hoc Comparisons (Tukey HSD)
+
+```{r}
+#| label: tbl-h1-tukey
+#| tbl-cap: "H1: Tukey HSD pairwise comparisons"
+tk <- TukeyHSD(h1_aov)$awareness
+h1_tukey <- as.data.frame(tk) |>
+  rownames_to_column("Comparison") |>
+  transmute(Comparison = str_replace(Comparison, "-", " vs. "),
+            `Mean difference` = round(diff, 2),
+            `95% CI` = sprintf("%.2f to %.2f", lwr, upr),
+            p = map_chr(`p adj`, fmt_p))
+kable(h1_tukey)
+```
+
+## Insight for H1
+
+**H1 is supported, but not in the direction you might expect.** Awareness of the regular share account does relate to how well members feel the credit union meets their needs (F(`r h1_df[1]`, `r h1_df[2]`) = `r round(h1_F, 2)`, `r fmt_p(h1_p)`) (@tbl-h1-anova). Members who have **used** the regular share account are the *least* satisfied. Their average is `r h1_desc$Mean[1]`, right at "uncertain," and only `r pct(h1_desc[["% Agree (4 to 5)"]][1])` agree that their needs are met. By contrast, about 6 in 10 members who are aware of the account but haven't used it (`r pct(h1_desc[["% Agree (4 to 5)"]][2])`, mean = `r h1_desc$Mean[2]`), or who are unaware of it (`r pct(h1_desc[["% Agree (4 to 5)"]][3])`, mean = `r h1_desc$Mean[3]`), agree (@tbl-h1-desc, @fig-h1).
+
+The Tukey comparisons confirm that the "used" group is significantly lower than both other groups (`r h1_tukey$p[1]` and `r h1_tukey$p[2]`). The aware but not used and unaware groups don't differ from each other (`r h1_tukey$p[3]`) (@tbl-h1-tukey). The result holds when equal variances are not assumed and with a nonparametric test (@tbl-h1-assump).
+
+What this means for the credit union: simply knowing about the regular share account doesn't change members' satisfaction, but **using it does, and for the worse**. The account may not be delivering what its users expect, for example in its rates or features. The credit union should talk to current share account users to find out what is falling short. One caution: only `r h1_desc$n[1]` members have used the account, so this group is small. The finding is worth investigating, but it isn't conclusive on its own. Effect size is modest (η² = `r sprintf("%.2f", h1_eta)`), so awareness explains about `r round(h1_eta * 100)`% of the differences in how members rate the credit union on meeting their needs.
+
+# H2: Perceptions of Savings Rates vs. Loan Rates
+
+## Descriptive Statistics
+
+```{r}
+#| label: h2-data
+h2 <- efcu |> filter(!is.na(q7r), !is.na(q8r)) |> select(q7r, q8r)
+```
+
+Only members who rated both savings rates and loan rates are included (n = `r nrow(h2)`). The rest answered "no opinion" on at least one of the two.
+
+```{r}
+#| label: tbl-h2-freq
+#| tbl-cap: "H2: How members rate savings rates and loan rates (members who rated both)"
+h2 |>
+  pivot_longer(everything(), names_to = "item", values_to = "resp") |>
+  mutate(Item = if_else(item == "q7r", "Savings rates (q7)", "Loan rates (q8)"),
+         resp = factor(rate_lv[resp], levels = rate_lv)) |>
+  count(Item, resp) |>
+  group_by(Item) |>
+  mutate(pct = pct(n / sum(n) * 100)) |>
+  select(-n) |>
+  pivot_wider(names_from = resp, values_from = pct, values_fill = "0.0%") |>
+  left_join(tibble(Item = c("Savings rates (q7)", "Loan rates (q8)"),
+                   Mean = round(c(mean(h2$q7r), mean(h2$q8r)), 2),
+                   SD = round(c(sd(h2$q7r), sd(h2$q8r)), 2)), by = "Item") |>
+  arrange(desc(Item)) |>
+  kable()
+```
+
+```{r}
+#| label: fig-h2
+#| fig-cap: "H2: Distribution of ratings for savings rates and loan rates"
+#| fig-height: 3
+h2 |>
+  pivot_longer(everything(), names_to = "item", values_to = "resp") |>
+  mutate(item = factor(if_else(item == "q7r", "Savings rates", "Loan rates"),
+                       levels = c("Loan rates", "Savings rates")),
+         resp = factor(rate_lv[resp], levels = rev(rate_lv))) |>
+  ggplot(aes(item, fill = resp)) +
+  geom_bar(position = "fill", width = 0.6) +
+  coord_flip() +
+  scale_y_continuous(labels = scales::percent) +
+  scale_fill_manual(values = c("Very Low" = "#0571b0", "Low" = "#92c5de", "Average" = "#d9d9d9",
+                               "High" = "#f4a582", "Very High" = "#ca0020"),
+                    breaks = rate_lv, drop = FALSE) +
+  labs(x = NULL, y = "Share of members", fill = NULL) +
+  theme_minimal() +
+  theme(legend.position = "bottom")
+```
+
+## Paired Samples t-test
+
+```{r}
+#| label: tbl-h2-ttest
+#| tbl-cap: "H2: Paired samples t-test comparing perceived savings rates and loan rates"
+h2_t <- t.test(h2$q7r, h2$q8r, paired = TRUE)
+h2_r <- cor(h2$q7r, h2$q8r)
+tibble(Pair = "Savings rates vs. loan rates",
+       n = nrow(h2),
+       `Mean difference` = round(unname(h2_t$estimate), 2),
+       `SD of difference` = round(sd(h2$q7r - h2$q8r), 2),
+       `95% CI` = sprintf("%.2f to %.2f", h2_t$conf.int[1], h2_t$conf.int[2]),
+       t = round(unname(h2_t$statistic), 2),
+       df = unname(h2_t$parameter),
+       p = fmt_p(h2_t$p.value),
+       `Correlation (r)` = round(h2_r, 2)) |>
+  kable()
+```
+
+```{r}
+#| label: tbl-h2-diff
+#| tbl-cap: "H2: How each member's two ratings compare"
+diffs <- h2$q8r - h2$q7r
+tibble(Pattern = c("Loan rates rated higher than savings rates",
+                   "Both rated the same",
+                   "Savings rates rated higher than loan rates"),
+       n = c(sum(diffs > 0), sum(diffs == 0), sum(diffs < 0))) |>
+  mutate(Percent = pct(n / sum(n) * 100)) |>
+  kable()
+```
+
+## Insight for H2
+
+**H2 is supported: members see savings rates and loan rates about the same.** The averages are almost identical (savings = `r sprintf("%.2f", mean(h2$q7r))`, loans = `r sprintf("%.2f", mean(h2$q8r))`), and both sit right at "average" on the scale (@tbl-h2-freq, @fig-h2). The difference is not significant (t(`r h2_t$parameter`) = `r round(h2_t$statistic, 2)`, `r fmt_p(h2_t$p.value)`) (@tbl-h2-ttest). About half of the members gave the two rates the same rating (`r pct(mean(diffs == 0) * 100)`), and the rest split almost evenly between rating one higher or the other (@tbl-h2-diff).
+
+What this means for the credit union: members don't see either rate as a standout. Savings rates aren't seen as especially generous, and loan rates aren't seen as especially cheap, so neither one is a selling point right now. This matches the R6 finding that most members rate both rates as "average." If the credit union wants to compete on rates, it would need to improve one of them or communicate more clearly how its rates compare with banks'.
+
+# Appendix
+
+* GitHub Repo: <https://github.com/daisyxhernandez20-oss/ic-case31-reliability-factor-analysis>
+* GitHub Pages: <https://daisyxhernandez20-oss.github.io/ic-case31-reliability-factor-analysis/h1-h2.html>
