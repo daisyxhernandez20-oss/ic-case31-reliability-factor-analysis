@@ -1,0 +1,193 @@
+---
+title: "IC-Case 31: Summary of Data Analysis for Reliability and Factor Analysis"
+subtitle: "Employees Federal Credit Union (R3 and R6)"
+author: "Daisy Hernandez"
+date: today
+format:
+  html:
+    toc: true
+    toc-depth: 3
+    code-fold: show
+    embed-resources: true
+    output-file: index.html
+    theme: flatly
+execute:
+  warning: false
+  message: false
+---
+
+## Purpose
+
+This report checks the two multi-item scales in Case 31 before they are used in later analysis. For each scale, I ask three questions:
+
+1. **Convergent validity:** Do the items load on a single factor?
+2. **Discriminant validity:** When both scales are factored together, do the items separate into their own factors?
+3. **Reliability:** Are the items internally consistent (Cronbach's alpha)?
+
+The answers decide whether each scale can be averaged into a composite score. The R3 and R6 insights are not covered here. They will be handled in the M13 in-class activity.
+
+| RQ | Construct | Items | Measurement |
+|---|---|---|---|
+| R3 | Attitude toward employee proficiency | q3, q4, q5, q6 | 5-point agreement, treated as interval |
+| R6 | Attitude toward operational effectiveness (metric items) | q31, q32, q33, q34 | 5-point agreement, treated as interval |
+
+**Cutoffs used:** Bartlett p < .05, KMO ≥ .60, eigenvalue > 1, loadings ≥ .50 (≥ .70 strong), Cronbach's alpha ≥ .70, corrected item-total r ≥ .30.
+
+## Setup
+
+```{r}
+#| label: setup
+library(tidyverse)
+library(haven)
+library(psych)
+library(knitr)
+
+efcu <- read_sav("Case_31_Data_efcu_1_DH_cleaned.sav")
+
+r3_items  <- efcu |> select(q3:q6)          |> zap_labels() |> drop_na()
+r6_items  <- efcu |> select(q31:q34)        |> zap_labels() |> drop_na()
+all_items <- efcu |> select(q3:q6, q31:q34) |> zap_labels() |> drop_na()
+
+tibble(Scale = c("R3", "R6", "All eight items"),
+       `Complete cases` = c(nrow(r3_items), nrow(r6_items), nrow(all_items))) |>
+  kable()
+```
+
+```{r}
+#| label: helpers
+scale_check <- function(df) {
+  R    <- cor(df)
+  bart <- cortest.bartlett(R, n = nrow(df))
+  ev   <- eigen(R)$values
+  efa  <- fa(df, nfactors = 1, fm = "ml")
+  alp  <- psych::alpha(df)
+  list(
+    kmo = KMO(df)$MSA, bart = bart, ev = ev, n_ev1 = sum(ev > 1),
+    load = setNames(as.numeric(efa$loadings), colnames(df)),
+    comm = efa$communality, var1 = ev[1] / length(ev),
+    alpha = alp$total$raw_alpha, alp = alp
+  )
+}
+
+fit_table <- function(res) {
+  tibble(
+    Item = names(res$load),
+    Loading = round(res$load, 2),
+    Communality = round(res$comm, 2),
+    `Item-total r` = round(res$alp$item.stats$r.drop, 2),
+    `Alpha if deleted` = round(res$alp$alpha.drop$raw_alpha, 2)
+  )
+}
+
+adequacy_table <- function(res) {
+  tibble(
+    KMO = round(res$kmo, 2),
+    `Bartlett Chi-square` = round(res$bart$chisq, 1),
+    df = res$bart$df,
+    p = format.pval(res$bart$p.value, digits = 3, eps = .001),
+    `Eigenvalues > 1` = res$n_ev1,
+    `% variance, factor 1` = round(res$var1 * 100, 1)
+  )
+}
+
+ev_plot <- function(ev, title) {
+  tibble(Factor = seq_along(ev), Eigenvalue = ev) |>
+    ggplot(aes(Factor, Eigenvalue)) +
+    geom_line(color = "grey50") +
+    geom_point(size = 3, color = "#2c7fb8") +
+    geom_hline(yintercept = 1, linetype = "dashed", color = "firebrick") +
+    scale_x_continuous(breaks = seq_along(ev)) +
+    labs(title = title) +
+    theme_minimal()
+}
+
+word <- function(x, good, ok) {
+  if (x >= good) "good" else if (x >= ok) "acceptable" else "below the cutoff"
+}
+
+composite_ok <- function(res) res$n_ev1 == 1 && min(res$load) >= .50 && res$alpha >= .70
+
+r3 <- scale_check(r3_items)
+r6 <- scale_check(r6_items)
+```
+
+## R3: Attitude Toward Employee Proficiency
+
+```{r}
+#| label: r3-results
+kable(adequacy_table(r3), caption = "R3 factorability and extraction")
+ev_plot(r3$ev, "R3 scree plot")
+kable(fit_table(r3), caption = "R3 one-factor ML loadings and item reliability")
+```
+
+**Factor analysis.** Bartlett's test is `r if (r3$bart$p.value < .05) "significant" else "not significant"` and the KMO is `r round(r3$kmo, 2)` (`r word(r3$kmo, .80, .60)`), so the items are suitable for factoring. `r r3$n_ev1` eigenvalue`r if (r3$n_ev1 == 1) " is" else "s are"` above 1 (`r round(r3$ev[1], 2)`), and the first factor explains `r round(r3$var1 * 100, 1)`% of the variance. The scree plot drops off sharply after the first point. Loadings range from `r round(min(r3$load), 2)` (`r names(which.min(r3$load))`) to `r round(max(r3$load), 2)` (`r names(which.max(r3$load))`), all above .70. `r if (composite_ok(r3)) "One factor with all strong loadings means the four items measure the same idea, so R3 has convergent validity." else "The items do not converge cleanly on one factor."`
+
+**Reliability.** Cronbach's alpha is **`r round(r3$alpha, 2)`** (`r word(r3$alpha, .80, .70)`). Every corrected item-total correlation is at least `r round(min(r3$alp$item.stats$r.drop), 2)`. `r if (all(r3$alp$alpha.drop$raw_alpha <= r3$alpha)) "Removing any item would lower alpha, so all four items should stay." else "At least one item raises alpha when removed; see the table above."`
+
+## R6: Attitude Toward Operational Effectiveness
+
+```{r}
+#| label: r6-results
+kable(adequacy_table(r6), caption = "R6 factorability and extraction")
+ev_plot(r6$ev, "R6 scree plot")
+kable(fit_table(r6), caption = "R6 one-factor ML loadings and item reliability")
+```
+
+**Factor analysis.** Bartlett's test is `r if (r6$bart$p.value < .05) "significant" else "not significant"`, but the KMO is only `r sprintf("%.2f", r6$kmo)` (`r word(r6$kmo, .80, .60)`). That means the items share very little common variance. `r r6$n_ev1` eigenvalues are above 1 (`r paste(round(r6$ev[r6$ev > 1], 2), collapse = " and ")`), so the items do not form one clear factor, and the second one is barely above the cutoff. The first factor explains only `r round(r6$var1 * 100, 1)`% of the variance. In the one-factor solution, `r names(which.max(r6$load))` loads at `r sprintf("%.2f", max(r6$load))`, while the other three items load between `r round(min(r6$load), 2)` and `r round(max(r6$load[-which.max(r6$load)]), 2)`. `r if (max(r6$load) > .95) paste0("A loading near 1 is a Heywood warning sign. It means the factor is basically just ", names(which.max(r6$load)), " (prompt loan processing) instead of a shared construct.") else ""` `r if (composite_ok(r6)) "R6 has convergent validity." else "R6 does not have convergent validity."`
+
+**Reliability.** Cronbach's alpha is **`r round(r6$alpha, 2)`** (`r word(r6$alpha, .80, .70)`). `r sum(r6$alp$item.stats$r.drop < .30)` of the four item-total correlations are below .30. Deleting `r names(which.max(r6$load))` would drop alpha to `r round(min(r6$alp$alpha.drop$raw_alpha), 2)`, which shows the other three items barely relate to each other. The items are not consistent enough to be treated as one scale.
+
+## Discriminant Validity: All Eight Items
+
+```{r}
+#| label: discriminant
+ev8 <- eigen(cor(all_items))$values
+ev_plot(ev8, "All eight items scree plot")
+
+f2  <- fa(all_items, nfactors = 2, fm = "ml", rotate = "promax")
+fac <- unclass(f2$loadings)
+main <- colnames(fac)[apply(abs(fac), 1, which.max)]
+
+load2 <- as.data.frame(round(fac, 2)) |>
+  rownames_to_column("Item") |>
+  mutate(Scale = if_else(Item %in% names(r3_items), "R3", "R6"),
+         `Main factor` = main)
+kable(load2, caption = "Two-factor ML solution, promax rotation")
+
+phi      <- round(f2$Phi[1, 2], 2)
+emp_fac  <- names(sort(table(main[1:4]), decreasing = TRUE))[1]
+op_fac   <- setdiff(colnames(fac), emp_fac)
+r6_names <- names(r6_items)
+r6_own   <- r6_names[main[5:8] == op_fac]
+r6_cross <- r6_names[main[5:8] == emp_fac]
+```
+
+`r sum(ev8 > 1)` eigenvalues are above 1 for the eight items combined, which supports a two-factor solution. All four R3 items load on `r emp_fac`, so the employee proficiency items group together and stay separate from the operational items. On the R6 side, `r paste(r6_own, collapse = " and ")` load mainly on the second factor (`r op_fac`). `r if (length(r6_cross) > 0) paste0(paste(r6_cross, collapse = " and "), " lean slightly toward the employee factor, but with loadings of ", paste(sprintf("%.2f", fac[r6_cross, emp_fac]), collapse = " and "), ", they do not really belong to either factor.") else ""` The two factors correlate at `r sprintf("%.2f", phi)`, which means they are related but distinct. **Overall, discriminant validity is supported for R3.** The operational factor is weak and depends mostly on one item, which repeats the R6 problem found above.
+
+## Decision: Composite or Not
+
+```{r}
+#| label: decision
+tibble(
+  Scale = c("R3 Employee proficiency", "R6 Operational effectiveness"),
+  `Eigenvalues > 1` = c(r3$n_ev1, r6$n_ev1),
+  `Min loading` = round(c(min(r3$load), min(r6$load)), 2),
+  Alpha = round(c(r3$alpha, r6$alpha), 2),
+  Decision = c(if (composite_ok(r3)) "Average q3 to q6 into one score" else "Use items separately",
+               if (composite_ok(r6)) "Average q31 to q34 into one score" else "Use items separately")
+) |> kable()
+
+if (composite_ok(r3)) {
+  efcu <- efcu |> mutate(r3_proficiency = rowMeans(across(q3:q6, as.numeric), na.rm = TRUE))
+  describe(efcu$r3_proficiency)[, c("n", "mean", "sd", "min", "max")] |> round(2) |> kable()
+}
+```
+
+**R3: create a composite.** The items load on one factor, have strong loadings, form a separate factor from the operational items, and have an alpha of `r round(r3$alpha, 2)`. I will average q3 to q6 into one employee proficiency score (r3_proficiency). That score will be the R3 variable in the next stage of analysis.
+
+**R6: do not create a composite.** The items do not load on one factor, the KMO is low, and alpha is only `r round(r6$alpha, 2)`. An average would mostly reflect q32 and hide the fact that the four items measure different parts of operations. In the next stage, q31, q32, q33, and q34 will each be analyzed on its own.
+
+## Appendix
+
+* GitHub Repo: <https://github.com/daisyxhernandez20-oss/ic-case31-reliability-factor-analysis>
+* GitHub Pages: <https://daisyxhernandez20-oss.github.io/ic-case31-reliability-factor-analysis/>
