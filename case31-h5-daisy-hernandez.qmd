@@ -1,0 +1,76 @@
+---
+title: "IC-Case 31: Summary of Data Analysis for H5a to H5d"
+subtitle: "Employees Federal Credit Union"
+author: "Daisy Hernandez"
+date: today
+format:
+  html:
+    toc: true
+    toc-depth: 3
+    code-fold: true
+    embed-resources: true
+    output-file: h5.html
+    theme: flatly
+execute:
+  warning: false
+  message: false
+---
+
+# Overview
+
+H5a to H5d share one dependent variable, so they are tested together in **one multiple regression**.
+
+| Hypothesis | Independent variable (5-point agreement) |
+|---|---|
+| H5a | The credit union keeps member information confidential (q31) |
+| H5b | The credit union processes loans promptly (q32) |
+| H5c | The credit union meets the needs of members (q33) |
+| H5d | Loan applications are simple (q34) |
+
+**Dependent variable:** overall rating of the credit union (q37), reverse coded (q37r) so that a higher score is better: 1 = very poor, 5 = excellent.
+
+**Why multiple regression:** The dependent variable is interval, there are several interval independent variables, and the hypotheses ask whether each one *influences* the overall rating. Multiple regression estimates the effect of each factor while holding the other three constant, so we can see which aspects of operations actually drive the overall rating, not just which ones are correlated with it. Running four separate tests would double count the overlap among the predictors.
+
+Q31 to q34 did not form a reliable composite in the earlier reliability analysis (alpha = .47). That supports entering them as four separate predictors, not as one averaged score.
+
+As in the earlier reports, I look at descriptive statistics first and then run the inferential test. Test statistics are shown in parentheses.
+
+```{r}
+#| label: setup
+library(tidyverse)
+library(haven)
+library(knitr)
+
+efcu <- read_sav("Case_31_Data_efcu_1_DH_cleaned.sav") |> zap_labels()
+
+iv_lab <- c(q31 = "Keeps information confidential (H5a)",
+            q32 = "Processes loans promptly (H5b)",
+            q33 = "Meets members' needs (H5c)",
+            q34 = "Loan applications are simple (H5d)")
+
+reg <- efcu |> select(q37r, q31:q34) |> drop_na()
+
+fmt_p <- function(p) if (p < .001) "p < .001" else sub("0\\.", ".", sprintf("p = %.3f", p))
+pct   <- function(x) sprintf("%.1f%%", x)
+```
+
+Members who answered "no opinion" on the overall rating are excluded, which leaves n = `r nrow(reg)` for the regression.
+
+# Descriptive Statistics
+
+```{r}
+#| label: tbl-h5-dv
+#| tbl-cap: "Overall rating of the credit union (q37)"
+rating_lv <- c("Very poor", "Poor", "Average", "Good", "Excellent")
+reg |>
+  mutate(Rating = factor(rating_lv[q37r], levels = rev(rating_lv))) |>
+  count(Rating, .drop = FALSE) |>
+  mutate(Percent = pct(n / sum(n) * 100)) |>
+  kable()
+```
+
+```{r}
+#| label: tbl-h5-desc
+#| tbl-cap: "Means of the dependent and independent variables, and their correlation with the overall rating"
+reg |>
+  pivot_longer(everything(), names_to = "var", values_to = "val")
